@@ -1,4 +1,4 @@
-##Domain Blocking Cinema
+##Domain Blocking
 
 #27/04/2026
 erpapp-901-53f1ea72f036.herokuapp.com
