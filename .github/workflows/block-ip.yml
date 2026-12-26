@@ -64,14 +64,14 @@ jobs:
               return subprocess.run(["git", *a], check=check)
 
           def parse(line):
-              text = line.split("#")[0].strip()
+              text = line.split("#")[0].strip(" \t\r")   # strict, like FortiGate
               try:
                   return ipaddress.ip_network(text, strict=False) if text else None
               except ValueError:
                   return None
 
           def clean(text):          # invisible characters from copy-paste
-              return re.sub("[\u200b-\u200f\u2060\ufeff]", "", text)
+              return re.sub("[\u200b-\u200f\u2060\ufeff]", "", text).replace("\u00a0", " ")
 
           def inside(a, b):
               return a.version == b.version and a.subnet_of(b)
@@ -84,8 +84,8 @@ jobs:
                   sys.exit("Secret IP_WHITELIST is empty; add it first")
               white = []
               for line in E["WHITELIST"].splitlines():
-                  if line.split("#")[0].strip():
-                      net = parse(line)
+                  if clean(line).split("#")[0].strip():
+                      net = parse(clean(line))
                       if net is None:
                           sys.exit("Secret IP_WHITELIST has a line that is not an IP or range")
                       white.append(net)
