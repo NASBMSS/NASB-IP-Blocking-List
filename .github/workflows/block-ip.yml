@@ -1,0 +1,161 @@
+# Save in your repo as .github/workflows/block-ip.yml (default branch)
+name: Block IP
+
+on:
+  workflow_dispatch:            # the form in the GitHub app or website
+    inputs:
+      client:
+        description: Client
+        type: choice
+        options: [IJN]          # add a client here AND in CLIENTS below
+        default: IJN
+      action:
+        description: Action
+        type: choice
+        options: [block, unblock]
+        default: block
+      ips:
+        description: IPs, separated by spaces or commas
+        required: true
+      reason:
+        description: Reason
+        default: manual
+  repository_dispatch:          # called by Graylog
+    types: [block-ip]
+
+permissions:
+  contents: write
+
+env:
+  # client name = its block list file, one per line
+  CLIENTS: |
+    IJN=CIDN18171314_IPBlocking.txt
+  MIN_PREFIX_V4: "24"           # refuse anything wider than /24
+  MIN_PREFIX_V6: "48"
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update block list
+        env:
+          # Repo is public, so the never-block list lives in a secret
+          WHITELIST: ${{ secrets.IP_WHITELIST }}
+          CLIENT: ${{ inputs.client || github.event.client_payload.client }}
+          ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'block' }}
+          IPS: ${{ inputs.ips || github.event.client_payload.ip }}
+          REASON: ${{ inputs.reason || github.event.client_payload.reason || 'graylog' }}
+          ACTOR: ${{ github.actor }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import ipaddress, os, random, re, subprocess, sys, time
+
+          E = os.environ
+          BRANCH = E["BRANCH"]
+          files = dict(l.strip().split("=", 1) for l in E["CLIENTS"].splitlines() if "=" in l)
+          if E["CLIENT"] not in files:
+              sys.exit("Unknown client: %r" % E["CLIENT"])
+          BL = files[E["CLIENT"]]
+
+          def git(*a, check=True):
+              return subprocess.run(["git", *a], check=check)
+
+          def parse(line):
+              text = line.split("#")[0].strip()
+              try:
+                  return ipaddress.ip_network(text, strict=False) if text else None
+              except ValueError:
+                  return None
+
+          def clean(text):          # invisible characters from copy-paste
+              return re.sub("[\u200b-\u200f\u2060\ufeff]", "", text)
+
+          def inside(a, b):
+              return a.version == b.version and a.subnet_of(b)
+
+          def apply():
+              """Edit the block list; return (changed, skipped)."""
+              if not os.path.exists(BL):
+                  sys.exit("File not found in repo: " + BL)
+              if not E["WHITELIST"].strip():
+                  sys.exit("Secret IP_WHITELIST is empty; add it first")
+              white = []
+              for line in E["WHITELIST"].splitlines():
+                  if line.split("#")[0].strip():
+                      net = parse(line)
+                      if net is None:
+                          sys.exit("Secret IP_WHITELIST has a line that is not an IP or range")
+                      white.append(net)
+              lines = open(BL, encoding="utf-8").read().splitlines()
+              added = []
+              changed, skipped = [], []
+              for item in filter(None, re.split(r"[\s,;]+", clean(E["IPS"]))):
+                  net = parse(item)
+                  if net is None:
+                      skipped.append((item, "not a valid IP"))
+                      continue
+                  one = net.prefixlen == net.max_prefixlen
+                  text = str(net.network_address) if one else str(net)
+                  have = [n for n in map(parse, lines) if n]
+                  if E["ACTION"] == "unblock":
+                      if any(parse(clean(l)) == net for l in lines):
+                          lines = [l for l in lines if parse(clean(l)) != net]
+                          changed.append(text)
+                      else:
+                          skipped.append((text, "not listed as its own line"))
+                      continue
+                  limit = int(E["MIN_PREFIX_V%d" % net.version])
+                  if net.prefixlen < limit:
+                      skipped.append((text, "range too wide"))
+                  elif not net.is_global:
+                      skipped.append((text, "private or reserved"))
+                  elif any(net.version == w.version and net.overlaps(w) for w in white):
+                      skipped.append((text, "whitelisted"))
+                  elif any(inside(net, n) for n in have + added):
+                      skipped.append((text, "already blocked"))
+                  else:
+                      added.append(net)
+                      changed.append(text)
+              if changed:
+                  if added:
+                      lines.append("#%s %s" % (time.strftime("%d/%m/%Y"), reason))
+                      lines += changed
+                  with open(BL, "w", encoding="utf-8") as f:
+                      f.write("".join(l + "\n" for l in lines))
+              return changed, skipped
+
+          git("config", "user.name", "block-ip-bot")
+          git("config", "user.email", "block-ip-bot@users.noreply.github.com")
+          reason = " ".join(E["REASON"].split())[:200]
+
+          # Several alerts can arrive together: if another run pushed first,
+          # take its version and apply this change again.
+          for attempt in range(10):
+              git("fetch", "-q", "origin", BRANCH)
+              git("reset", "-q", "--hard", "FETCH_HEAD")
+              changed, skipped = apply()
+              if not changed:
+                  break
+              msg = "%s: %s %s\n\nReason: %s\nBy: %s" % (
+                  E["CLIENT"], E["ACTION"], ", ".join(changed[:5]) +
+                  (" +%d more" % (len(changed) - 5) if len(changed) > 5 else ""),
+                  reason, E["ACTOR"])
+              git("add", BL)
+              git("commit", "-q", "-m", msg)
+              if git("push", "-q", "origin", "HEAD:" + BRANCH, check=False).returncode == 0:
+                  break
+              time.sleep(random.uniform(1, 4))
+          else:
+              sys.exit("Could not push after 10 tries")
+
+          out = ["%s: %s" % (E["ACTION"], c) for c in changed]
+          out += ["skipped: %s (%s)" % s for s in skipped]
+          print("\n".join(out) or "No IP received")
+          with open(E["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("```\n%s\n```\n" % ("\n".join(out) or "No IP received").replace("`", "'"))
+          if not changed and (not skipped or any("valid" in r for _, r in skipped)):
+              sys.exit(1)
+          PY
