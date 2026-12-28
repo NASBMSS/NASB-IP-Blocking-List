@@ -7,7 +7,7 @@ on:
       client:
         description: Client
         type: choice
-        options: [IJN]          # add a client here AND in CLIENTS below
+        options: [IJN, Bandar Kerusi]          # add a client here AND in CLIENTS below
         default: IJN
       action:
         description: Action
@@ -30,6 +30,7 @@ env:
   # client name = its block list file, one per line
   CLIENTS: |
     IJN=CIDN18171314_IPBlocking.txt
+    Bandar Kerusi=CIDN24072419.txt
   MIN_PREFIX_V4: "24"           # refuse anything wider than /24
   MIN_PREFIX_V6: "48"
 
