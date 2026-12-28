@@ -121,7 +121,7 @@ jobs:
                       changed.append(text)
               if changed:
                   if added:
-                      lines.append("#%s %s" % (time.strftime("%d/%m/%Y"), reason))
+                      lines += ["", "#%s %s" % (time.strftime("%d/%m/%Y"), reason)]
                       lines += changed
                   with open(BL, "w", encoding="utf-8") as f:
                       f.write("".join(l + "\n" for l in lines))
