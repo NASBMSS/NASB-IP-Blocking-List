@@ -44,7 +44,7 @@ jobs:
           # Repo is public, so the never-block list lives in a secret
           WHITELIST: ${{ secrets.IP_WHITELIST }}
           CLIENT: ${{ inputs.client || github.event.client_payload.client }}
-          ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'block' }}
+          ACTION: ${{ inputs.action || github.event.client_payload.action || 'block' }}
           IPS: ${{ inputs.ips || github.event.client_payload.ip }}
           REASON: ${{ inputs.reason || github.event.client_payload.reason || 'graylog' }}
           ACTOR: ${{ github.actor }}
