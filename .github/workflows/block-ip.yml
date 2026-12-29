@@ -7,7 +7,7 @@ on:
       client:
         description: Client
         type: choice
-        options: [CIDN18171314 - IJN, CIDN24072419 - Bandar Kerusi]          # add a client here AND in CLIENTS below
+        options: [CIDN18171314 - IJN, CIDN24072419 - Bandar Kerusi, CIDN07090825 - Tranglo Sdn Bhd]          # add a client here AND in CLIENTS below
         default: CIDN18171314 - IJN
       action:
         description: Action
@@ -31,6 +31,7 @@ env:
   CLIENTS: |
     CIDN18171314 - IJN=CIDN18171314_IPBlocking.txt
     CIDN24072419 - Bandar Kerusi=CIDN24072419.txt
+    CIDN07090825 - Tranglo Sdn Bhd=CIDN07090825.txt
   MIN_PREFIX_V4: "24"           # refuse anything wider than /24
   MIN_PREFIX_V6: "48"
 
